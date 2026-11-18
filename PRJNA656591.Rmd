@@ -1,0 +1,148 @@
+---
+title: "Analyse bioinformatique 16S - PRJNA656591"
+output: github_document
+---
+
+```{r}
+library(dada2)
+library(phyloseq)
+library(Biostrings)
+library(ggplot2)
+
+theme_set(theme_bw())
+
+```
+
+```{r}
+library(dada2); packageVersion("dada2")
+```
+
+```{r}
+path <- "/home/rstudio/PROJECTS/PRJNA656591"
+list.files(path)
+```
+
+```{r}
+# Lister les fichiers Forward (_1) et Reverse (_2)
+fnFs <- sort(list.files(path, pattern = "_1.fastq.gz", full.names = TRUE))
+fnRs <- sort(list.files(path, pattern = "_2.fastq.gz", full.names = TRUE))
+
+# Extraire les identifiants SRR
+sample.names <- sapply(strsplit(basename(fnFs), "_"), function(x) x[1])
+head(sample.names)
+```
+
+```{r}
+plotQualityProfile(fnFs[1:2])
+plotQualityProfile(fnRs[1:2])
+```
+```{r}
+filtFs <- file.path(path, "filtered", paste0(sample.names, "_F_filt.fastq.gz"))
+filtRs <- file.path(path, "filtered", paste0(sample.names, "_R_filt.fastq.gz"))
+names(filtFs) <- sample.names
+names(filtRs) <- sample.names
+
+out <- filterAndTrim(fnFs, filtFs, fnRs, filtRs,
+                      truncLen = c(240, 200),
+                      maxN = 0, maxEE = c(2, 2), truncQ = 2,
+                      rm.phix = TRUE, compress = TRUE, multithread = FALSE)
+
+head(out)
+
+```
+```{r}  
+errF <- learnErrors(filtFs, multithread = TRUE)
+errR <- learnErrors(filtRs, multithread = TRUE)
+
+plotErrors(errF, nominalQ = TRUE)
+```
+```{r}
+# 1. Calcul des erreurs Reverse (1 min)
+errR <- learnErrors(filtRs, multithread = TRUE)
+
+# 2. Débruitage Forward et Reverse
+dadaFs <- dada(filtFs, err = errF, multithread = TRUE)
+dadaRs <- dada(filtRs, err = errR, multithread = TRUE)
+
+# 3. Vérifier le résultat du premier échantillon
+dadaFs[[1]]
+```
+```{r}
+# 1. Fusion des brins Forward et Reverse
+mergers <- mergePairs(dadaFs, filtFs, dadaRs, filtRs, verbose = TRUE)
+
+# 2. Construction de la table d'ASVs
+seqtab <- makeSequenceTable(mergers)
+
+# 3. Suppression des chimères
+seqtab.nochim <- removeBimeraDenovo(seqtab, method = "consensus", multithread = TRUE, verbose = TRUE)
+
+# 4. Proportion de séquences biologiques conservées
+sum(seqtab.nochim) / sum(seqtab)
+```
+```{r}
+getN <- function(x) sum(getUniques(x))
+track <- cbind(out, sapply(dadaFs, getN), sapply(dadaRs, getN), sapply(mergers, getN), rowSums(seqtab.nochim))
+colnames(track) <- c("input", "filtered", "denoisedF", "denoisedR", "merged", "nonchim")
+rownames(track) <- sample.names
+head(track)
+
+# 2. Assignation du genre (SILVA v138.2)
+taxa <- assignTaxonomy(seqtab.nochim, 
+                       "/home/rstudio/ADMARTICLE/ADM_dada2tuto/silva_nr99_v138.2_toGenus_trainset.fa.gz", 
+                       multithread = TRUE)
+
+# 3. Assignation de l'espèce
+taxa <- addSpecies(taxa, 
+                   "/home/rstudio/ADMARTICLE/ADM_dada2tuto/silva_v138.2_assignSpecies.fa.gz")
+
+# 4. Vérifier les premières lignes de taxonomie
+head(taxa)
+```
+```{r}
+taxa.print <- taxa
+rownames(taxa.print) <- NULL
+head(taxa.print)
+```
+```{r}
+# 1. Charger les métadonnées SRA du projet
+samdf <- read.csv("/home/rstudio/PROJECTS/PRJNA656591/SraRunTable.csv", header = TRUE, row.names = "Run")
+
+# 2. Aligner les métadonnées sur les échantillons de la table d'ASVs
+samdf <- samdf[rownames(seqtab.nochim), ]
+
+# 3. Créer l'objet Phyloseq complet
+ps <- phyloseq(otu_table(seqtab.nochim, taxa_are_rows = FALSE),
+               sample_data(samdf),
+               tax_table(taxa))
+
+# 4. Associer les séquences ADN de référence et renommer les ASVs (ASV1, ASV2...)
+dna <- Biostrings::DNAStringSet(taxa_names(ps))
+names(dna) <- taxa_names(ps)
+ps <- merge_phyloseq(ps, dna)
+taxa_names(ps) <- paste0("ASV", seq(ntaxa(ps)))
+
+# Afficher le résumé de l'objet
+ps
+```
+```{r}
+# 1. Filtrer pour garder uniquement les Bactéries et exclure Mitochondries/Chloroplastes
+ps.clean <- subset_taxa(ps, Kingdom == "Bacteria" & 
+                            (Family != "Mitochondria" | is.na(Family)) & 
+                            (Order != "Chloroplast" | is.na(Order)))
+
+# 2. Vérifier le nombre d'ASVs conservées
+ps.clean
+```
+```{r}
+library(ggplot2)
+
+# A. Diversité Alpha (Richesse et régularité)
+plot_richness(ps.clean, measures = c("Observed", "Shannon", "Simpson"))
+
+# B. Composition taxonomique par Phylum (Proportions)
+ps.prop <- transform_sample_counts(ps.clean, function(otu) otu / sum(otu))
+plot_bar(ps.prop, fill = "Phylum") + 
+  geom_bar(aes(color = Phylum, fill = Phylum), stat = "identity", position = "stack")
+```
+
