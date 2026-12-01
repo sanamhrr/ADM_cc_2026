@@ -1,0 +1,655 @@
+---
+title: "Tutoriel DADA2 - Analyse 16S PRJNA656591"
+author: "Sana Mehri - UBO · Master MFA"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float:
+      collapsed: false
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: paged
+  pdf_document:
+    toc: true
+    toc_depth: '2'
+subtitle: Bactéries endophytes de *Cuscuta campestris* (cuscute) et de son hôte *Helianthus
+  annuus* (tournesol)
+---
+
+```{r setup, include=FALSE}
+# Messages de chargement masqués pour une page plus propre
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5.5, dpi = 130,
+                      fig.align = "center")
+```
+
+```{css, echo=FALSE}
+/* Style de la page */
+h1, h2 { color: #2E8B57; }
+.title { color: #1b4d3e; }
+blockquote { border-left: 5px solid #2E8B57; background: #eef7f1; padding: 10px 15px; }
+pre { border-radius: 8px; }
+table { margin: auto; }
+/* Encadrés */
+.article  { border-left: 6px solid #E69F00; background: #fff7e6; padding: 10px 15px; margin: 12px 0; border-radius: 4px; }
+.pourquoi { border-left: 6px solid #2E8B57; background: #eef7f1; padding: 10px 15px; margin: 12px 0; border-radius: 4px; }
+.lecture  { border-left: 6px solid #56B4E9; background: #eaf5fc; padding: 10px 15px; margin: 12px 0; border-radius: 4px; }
+```
+
+# L'article et son jeu de données {-}
+
+::: {.article}
+**Article analysé** : Avila AT, Van Laar TA, Constable JVH, Waselkov K. 2020.
+*16S rRNA gene diversity of bacterial endophytes in parasitic Cuscuta campestris and its Helianthus annuus host.*
+Microbiology Resource Announcements 9(43) : e00968-20. doi : 10.1128/MRA.00968-20.
+Données : BioProject **PRJNA656591** (SRA).
+:::
+
+## Question biologique {-}
+
+Les **endophytes** sont des bactéries qui vivent à l'**intérieur** des tissus d'une plante sans (en général) la rendre
+malade. Ils influencent la croissance, la physiologie et la santé de leur hôte.
+
+La **cuscute** (*Cuscuta campestris*, « dodder » en anglais) est une plante **parasite** sans racines : elle s'enroule
+autour de son hôte et le pénètre avec des **suçoirs (haustoria)**. Par ces suçoirs, elle prélève de l'eau et des
+nutriments, mais aussi, sans le vouloir, des gènes, des ARNm, des signaux et même des virus.
+
+La question de l'article : *quelles bactéries vivent dans la cuscute et dans le tournesol, et le parasitisme change-t-il
+la communauté d'endophytes du tournesol ?* On ne sait pas encore comment les endophytes influencent les interactions
+parasite-hôte.
+
+## Échantillonnage {-}
+
+- **Lieu et date** : bord d'une route à Huron (comté de Fresno, Californie), le 12 août 2017.
+- **Matériel** : des tiges de tournesol, avec ou sans cuscute, et des tiges de cuscute.
+- **39 échantillons** au total, répartis en 3 groupes :
+
+| Groupe | Échantillons | n |
+|---|---|---|
+| **Parasite** : cuscute | DodderB1 à B8 | 8 |
+| **Tournesol parasité** (au-dessus du suçoir : *Above*, au niveau du suçoir : *Down*) | InfectedAbove1-11, InfectedDown1-11 | 10 + 10 |
+| **Tournesol non parasité** (zone équivalente au niveau où serait le suçoir) | UninfectedDown1-13 | 11 |
+
+## Méthode de laboratoire (résumé) {-}
+
+1. **Stérilisation de surface** des tissus (PBS, éthanol 70 %, eau oxygénée) pour ne garder que les bactéries
+   **internes** (on contrôle sur boîtes de Pétri que l'extérieur est bien stérile).
+2. **Extraction d'ADN**, puis **PCR nichée** (en deux temps) :
+   - 1<sup>re</sup> PCR avec les amorces **799f / 1492r**, conçues pour **exclure les chloroplastes** ;
+     on découpe sur gel la bande bactérienne (~750 pb) ;
+   - 2<sup>e</sup> PCR avec **799f / 1115r** (amorces avec codes-barres) : bande de 300 à 400 pb, ce qui correspond
+     aux régions variables **V5-V6** du gène de l'ARNr 16S.
+3. **Séquençage Illumina MiSeq 2 × 250 pb** (reads Forward et Reverse qui se chevauchent).
+
+::: {.pourquoi}
+**Pourquoi une PCR si compliquée ?** Dans un tissu de plante, la quantité d'ADN **de la plante elle-même** (noyau,
+chloroplastes, mitochondries) est énorme par rapport à celle des bactéries. Sans précaution, presque tous les reads
+viendraient de la plante. Les amorces 799f/1492r évitent les chloroplastes, mais **pas les mitochondries**
+(origine bactérienne ancestrale) : on s'attend donc à retrouver des reads « Mitochondria » à retirer, ce que tu as
+déjà vu dans ton `head(taxa)`.
+:::
+
+## Analyse de l'article et la nôtre {-}
+
+L'article a utilisé **QIIME2 (plugin DADA2)** : 10 pb retirées au début des reads, reads coupés à 220 pb, taxonomie
+**SILVA v138**, puis **phyloseq**, **vegan** et **ggplot2** pour les figures.
+Ici on refait l'analyse **directement avec le package R DADA2** (le même algorithme), avec **SILVA 138.2**.
+Les nombres de reads ne seront donc pas identiques à ceux de la Table 1 de l'article (paramètres un peu différents),
+mais les conclusions doivent être les mêmes. On le vérifie à l'étape 8.
+
+::: {.article}
+**Résultats de l'article à retrouver** :
+
+- Phyla dominants dans tous les échantillons : *Proteobacteria*, *Firmicutes*, *Bacteroidota*, *Actinobacteria*.
+- Les communautés (distance de Bray-Curtis) diffèrent entre **tournesols parasités et non parasités** (PERMANOVA,
+  P = 0,001) et entre **cuscute et tournesol** (PERMANOVA, P = 0,001).
+:::
+
+# Packages
+
+```{r}
+library(dada2)         # pipeline de débruitage (coeur de l'analyse)
+library(phyloseq)      # objet et graphes de microbiome
+library(Biostrings)    # séquences ADN
+library(ggplot2)       # graphiques
+library(RColorBrewer)  # palettes de couleurs
+library(vegan)         # PERMANOVA (adonis2)
+
+theme_set(theme_bw())  # fond blanc avec quadrillage léger
+packageVersion("dada2")
+```
+
+# Fichiers de séquençage
+
+Chaque échantillon a **deux fichiers** : `_1.fastq.gz` (reads Forward) et `_2.fastq.gz` (reads Reverse).
+
+```{r}
+path <- "/home/rstudio/ADM_cc_2026/ADM_article"
+list.files(path)
+```
+
+```{r}
+# sort() garantit que Forward et Reverse restent dans le même ordre (appariés)
+fnFs <- sort(list.files(path, pattern = "_1.fastq.gz", full.names = TRUE))
+fnRs <- sort(list.files(path, pattern = "_2.fastq.gz", full.names = TRUE))
+
+# Identifiant SRR = partie du nom de fichier avant le "_"
+sample.names <- sapply(strsplit(basename(fnFs), "_"), function(x) x[1])
+head(sample.names)
+length(sample.names)   # 39 échantillons, comme dans l'article
+```
+
+# Qualité des reads
+
+::: {.lecture}
+**Comment lire ce graphe** : l'axe x est la position dans le read, l'axe y le score de qualité (Q30 = 1 erreur pour
+1000 bases). La ligne verte est la médiane. On coupe là où la qualité chute. Le **Reverse** est presque toujours de
+moins bonne qualité que le Forward : c'est pourquoi on le coupe plus court (200 pb contre 240 pb).
+:::
+
+```{r}
+plotQualityProfile(fnFs[1:2])
+plotQualityProfile(fnRs[1:2])
+```
+
+# Filtrage et découpe
+
+```{r}
+filtFs <- file.path(path, "filtered", paste0(sample.names, "_F_filt.fastq.gz"))
+filtRs <- file.path(path, "filtered", paste0(sample.names, "_R_filt.fastq.gz"))
+names(filtFs) <- sample.names
+names(filtRs) <- sample.names
+
+# truncLen    : longueur de coupe (Forward, Reverse)
+# maxN = 0    : aucun N accepté (exigence de DADA2)
+# maxEE       : nombre max d'erreurs attendues par read
+# truncQ = 2  : coupe au premier score de qualité <= 2
+# rm.phix     : retire le PhiX (contrôle ajouté dans le séquenceur Illumina)
+out <- filterAndTrim(fnFs, filtFs, fnRs, filtRs,
+                      truncLen = c(240, 200),
+                      maxN = 0, maxEE = c(2, 2), truncQ = 2,
+                      rm.phix = TRUE, compress = TRUE, multithread = FALSE)
+
+knitr::kable(head(out), caption = "Reads avant (reads.in) et après (reads.out) filtrage")
+```
+
+::: {.article}
+**Comparaison avec l'article** : ils ont retiré 10 pb au début de chaque read et coupé à 220 pb
+(`trimLeft = 10`, `truncLen = c(220, 220)` en DADA2 « pur »). Nos paramètres sont un peu différents (240/200, sans
+`trimLeft`) : on garde donc plus de reads Forward, ce qui explique en partie les écarts de la Table 1.
+:::
+
+# Modèle d'erreurs
+
+DADA2 **apprend les erreurs de séquençage propres à ce jeu de données** (une fois pour le Forward, une fois pour le
+Reverse), puis s'en sert pour distinguer une vraie variation biologique d'une erreur.
+
+```{r}
+errF <- learnErrors(filtFs, multithread = TRUE)
+errR <- learnErrors(filtRs, multithread = TRUE)
+
+# Points = erreurs observées ; ligne noire = modèle appris ; ligne rouge = attendu théorique.
+# Le modèle (noir) doit bien suivre les points, et l'erreur doit baisser quand la qualité monte.
+plotErrors(errF, nominalQ = TRUE)
+plotErrors(errR, nominalQ = TRUE)
+```
+
+Dans notre analyse, 39 échantillons (environ 368 000 reads) ont servi à apprendre le modèle.
+
+# Débruitage
+
+```{r}
+# Retrouve les vraies séquences (ASV) en corrigeant les erreurs de séquençage
+dadaFs <- dada(filtFs, err = errF, multithread = TRUE)
+dadaRs <- dada(filtRs, err = errR, multithread = TRUE)
+
+# Résultat du premier échantillon
+dadaFs[[1]]
+```
+
+::: {.pourquoi}
+**ASV ou OTU ?** Les OTU regroupent des séquences à 97 % de similarité. Les **ASV** (*Amplicon Sequence Variants*)
+sont des séquences **exactes**, résolues à 1 nucléotide près : plus précises et comparables d'une étude à l'autre.
+Pour le premier échantillon, DADA2 a retrouvé **38 ASV** à partir de 3131 séquences uniques : la plupart des
+séquences uniques n'étaient que des erreurs de séquençage.
+:::
+
+# Fusion F + R, table d'ASV et chimères
+
+```{r}
+# 1. Fusion des brins Forward et Reverse (ils se chevauchent)
+mergers <- mergePairs(dadaFs, filtFs, dadaRs, filtRs, verbose = TRUE)
+
+# 2. Table d'ASV : lignes = échantillons, colonnes = séquences
+seqtab <- makeSequenceTable(mergers)
+dim(seqtab)
+
+# 3. Suppression des chimères (artefacts de PCR formés de 2 séquences "collées")
+seqtab.nochim <- removeBimeraDenovo(seqtab, method = "consensus", multithread = TRUE, verbose = TRUE)
+
+# 4. Proportion de reads conservés après suppression des chimères
+sum(seqtab.nochim) / sum(seqtab)
+```
+
+::: {.lecture}
+**À retenir** : 884 séquences sur 1723 (environ 51 % des ASV) sont des chimères, mais elles ne représentent que
+**environ 15 % des reads** (on garde 85,4 %). Les chimères sont nombreuses en variétés mais **rares en nombre de
+reads**. Ici la PCR nichée (deux PCR à la suite) favorise leur formation.
+:::
+
+# Suivi des reads à chaque étape
+
+```{r}
+getN <- function(x) sum(getUniques(x))
+track <- cbind(out, sapply(dadaFs, getN), sapply(dadaRs, getN), sapply(mergers, getN), rowSums(seqtab.nochim))
+colnames(track) <- c("input", "filtered", "denoisedF", "denoisedR", "merged", "nonchim")
+rownames(track) <- sample.names
+knitr::kable(head(track), caption = "Reads conservés à chaque étape (6 premiers échantillons)")
+```
+
+```{r}
+# Graphe en couleurs : reads restants à chaque étape, pour les 39 échantillons
+etapes <- colnames(track)
+suivi <- data.frame(Etape = factor(rep(etapes, each = nrow(track)), levels = etapes),
+                    Reads = as.vector(track))
+
+ggplot(suivi, aes(x = Etape, y = Reads, fill = Etape)) +
+  geom_boxplot(alpha = 0.8) +
+  scale_y_log10() +                       # échelle log : grands écarts entre échantillons
+  scale_fill_brewer(palette = "Blues") +
+  labs(title = "Reads conservés à chaque étape du pipeline", y = "Nombre de reads (log)", x = NULL) +
+  theme(legend.position = "none")
+```
+
+# Métadonnées de l'article (Table 1)
+
+Pour colorer les graphes par groupe biologique, on reprend la **Table 1 de l'article** : elle relie chaque
+identifiant SRR à son nom d'échantillon, son espèce et son statut. On y ajoute les nombres de reads publiés pour
+comparer avec notre analyse.
+
+```{r}
+meta <- data.frame(
+  Echantillon = c("DodderB1", "DodderB2", "DodderB3", "DodderB4", "DodderB5", "DodderB6", "DodderB7", "DodderB8",
+                  "InfectedAbove1", "InfectedAbove10", "InfectedAbove11", "InfectedAbove2", "InfectedAbove3",
+                  "InfectedAbove4", "InfectedAbove6", "InfectedAbove7", "InfectedAbove8", "InfectedAbove9",
+                  "InfectedDown1", "InfectedDown10", "InfectedDown11", "InfectedDown2", "InfectedDown3",
+                  "InfectedDown4", "InfectedDown6", "InfectedDown7", "InfectedDown8", "InfectedDown9",
+                  "UninfectedDown1", "UninfectedDown10", "UninfectedDown11", "UninfectedDown12",
+                  "UninfectedDown13", "UninfectedDown2", "UninfectedDown3", "UninfectedDown4",
+                  "UninfectedDown6", "UninfectedDown7", "UninfectedDown8"),
+  SRR = paste0("SRR124422", c(95, 94, 83, 72, 62, 61, 60, 59,
+                              58, 57, 93, 92, 91, 90, 89, 88, 87, 86,
+                              85, 84, 82, 81, 80, 79, 78, 77, 76, 75,
+                              74, 73, 71, 70, 69, 68, 67, 66, 65, 64, 63)),
+  # Nombres de reads publiés dans la Table 1 de l'article
+  Reads_bruts_article = c(6309, 4605, 5973, 10660, 4580, 780, 6369, 1059,
+                          7577, 6336, 8562, 15006, 13149, 14382, 21060, 9685, 7644, 9195,
+                          209, 22916, 287, 420, 287, 246, 395, 333, 971, 20661,
+                          23047, 14840, 25432, 10675, 12185, 23781, 19725, 29750, 17491, 8759, 10046),
+  Reads_filtres_article = c(3775, 3358, 3763, 6479, 2291, 419, 4421, 637,
+                            4932, 5024, 5338, 8254, 7045, 7793, 11832, 5773, 5098, 5537,
+                            87, 13033, 129, 168, 134, 117, 182, 174, 517, 11716,
+                            18520, 6883, 16125, 5634, 6183, 19594, 14828, 22466, 8438, 4875, 5408),
+  stringsAsFactors = FALSE
+)
+stopifnot(nrow(meta) == 39)
+
+# Groupes biologiques déduits du nom de l'échantillon
+meta$Espece <- ifelse(grepl("^Dodder", meta$Echantillon), "Cuscuta campestris", "Helianthus annuus")
+meta$Statut <- ifelse(grepl("^Dodder", meta$Echantillon), "Parasite (cuscute)",
+               ifelse(grepl("^Infected", meta$Echantillon), "Tournesol parasité", "Tournesol non parasité"))
+meta$Statut <- factor(meta$Statut,
+                      levels = c("Parasite (cuscute)", "Tournesol parasité", "Tournesol non parasité"))
+meta$Site <- ifelse(grepl("Above", meta$Echantillon), "Au-dessus du suçoir",
+             ifelse(grepl("Down", meta$Echantillon), "Au niveau du suçoir", "Sans objet"))
+
+# Une couleur fixe par groupe, réutilisée dans TOUS les graphes
+couleurs_statut <- c("Parasite (cuscute)"       = "#E69F00",   # orange
+                     "Tournesol parasité"        = "#D55E00",   # rouge-orangé
+                     "Tournesol non parasité"    = "#009E73")   # vert
+
+table(meta$Statut)
+```
+
+```{r}
+# Vérification : nos reads bruts sont-ils ceux de la Table 1 ?
+verif <- data.frame(SRR = rownames(track), nos_reads_bruts = track[, "input"])
+verif <- merge(verif, meta[, c("SRR", "Echantillon", "Statut", "Reads_bruts_article", "Reads_filtres_article")], by = "SRR")
+cat("Reads bruts identiques à l'article pour", sum(verif$nos_reads_bruts == verif$Reads_bruts_article),
+    "échantillons sur", nrow(verif), "\n")
+```
+
+```{r}
+# Nos reads finaux (après chimères) vs reads "filtrés" de l'article
+verif$nos_reads_finaux <- track[verif$SRR, "nonchim"]
+
+ggplot(verif, aes(x = Reads_filtres_article, y = nos_reads_finaux, color = Statut)) +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, color = "grey50") +   # y = x
+  geom_point(size = 3.5, alpha = 0.85) +
+  scale_x_log10() + scale_y_log10() +
+  scale_color_manual(values = couleurs_statut) +
+  labs(title = "Reads finaux : notre analyse vs Table 1 de l'article",
+       x = "Reads filtrés (article, QIIME2)", y = "Reads finaux (nous, DADA2 sous R)")
+```
+
+::: {.lecture}
+Les points sont alignés près de la diagonale : notre pipeline et celui de l'article **donnent des profondeurs de
+séquençage comparables**. On voit aussi que les tournesols parasités prélevés **au niveau du suçoir** ont presque tous
+très peu de reads (quelques centaines au plus, voir `InfectedDown`), ce qui rend leur profil peu fiable.
+:::
+
+# Taxonomie (SILVA 138.2)
+
+```{r}
+# Du règne au genre (comparaison avec la base de référence SILVA)
+taxa <- assignTaxonomy(seqtab.nochim,
+                       "/home/rstudio/ADM_cc_2026/silva_nr99_v138.2_toGenus_trainset.fa.gz",
+                       multithread = TRUE)
+
+# Ajout de l'espèce (seulement quand la correspondance est exacte)
+taxa <- addSpecies(taxa,
+                   "/home/rstudio/ADM_cc_2026/silva_v138.2_assignSpecies.fa.gz")
+```
+
+```{r}
+# On retire les noms de lignes (séquences ADN très longues) pour l'affichage
+taxa.print <- taxa
+rownames(taxa.print) <- NULL
+knitr::kable(head(taxa.print), caption = "Taxonomie des 6 premières ASV")
+```
+
+::: {.pourquoi}
+**Attention aux noms de phyla.** SILVA 138.2 utilise les **nouveaux noms** : *Pseudomonadota* (= *Proteobacteria*),
+*Bacillota* (= *Firmicutes*), *Actinomycetota* (= *Actinobacteria*), *Bacteroidota* (inchangé). L'article, avec
+SILVA v138, emploie les anciens noms. Ce sont les **mêmes groupes**.
+
+Dans les premières lignes, une ASV est classée dans la famille **Mitochondria** (ordre Rickettsiales) : c'est de
+l'ADN **mitochondrial de la plante**, à retirer. Beaucoup d'ASV n'ont pas de genre (`NA`) : c'est normal pour des
+endophytes mal représentés dans les bases de référence.
+:::
+
+# Objet phyloseq
+
+```{r}
+# 1. Métadonnées SRA du projet
+samdf <- read.csv("/home/rstudio/ADM_cc_2026/SraRunTable.csv", header = TRUE, row.names = "Run")
+
+# 2. Même ordre que la table d'ASV (indispensable)
+samdf <- samdf[rownames(seqtab.nochim), ]
+
+# 3. On ajoute les groupes de l'article (Table 1), en reliant par l'identifiant SRR
+idx <- match(rownames(samdf), meta$SRR)
+stopifnot(!anyNA(idx))        # tous les SRR doivent être retrouvés
+samdf$Echantillon <- meta$Echantillon[idx]
+samdf$Espece      <- meta$Espece[idx]
+samdf$Statut      <- meta$Statut[idx]
+samdf$Site        <- meta$Site[idx]
+
+# 4. Objet phyloseq complet
+ps <- phyloseq(otu_table(seqtab.nochim, taxa_are_rows = FALSE),
+               sample_data(samdf),
+               tax_table(taxa))
+
+# 5. Séquences ADN de référence + renommage des ASV (ASV1, ASV2...)
+dna <- Biostrings::DNAStringSet(taxa_names(ps))
+names(dna) <- taxa_names(ps)
+ps <- merge_phyloseq(ps, dna)
+taxa_names(ps) <- paste0("ASV", seq(ntaxa(ps)))
+
+ps
+```
+
+::: {.pourquoi}
+**Un objet phyloseq** regroupe en un seul objet : la table d'abondance des ASV (`otu_table`), la taxonomie
+(`tax_table`), les métadonnées des échantillons (`sample_data`) et les séquences (`refseq`). Toutes les analyses
+suivantes partent de lui.
+:::
+
+# Reads de l'hôte (mitochondries et chloroplastes)
+
+```{r}
+# Origine de chaque ASV : bactérie endophyte ou organite de la plante ?
+tx <- as.data.frame(tax_table(ps))
+reads_asv <- taxa_sums(ps)
+
+type <- ifelse(!is.na(tx$Family) & tx$Family == "Mitochondria", "Mitochondries (hôte)",
+        ifelse(!is.na(tx$Order) & tx$Order == "Chloroplast", "Chloroplastes (hôte)",
+        ifelse(!is.na(tx$Kingdom) & tx$Kingdom == "Bacteria", "Bactéries endophytes",
+               "Autres / non classés")))
+
+part <- data.frame(Origine = names(tapply(reads_asv, type, sum)),
+                   Reads = as.numeric(tapply(reads_asv, type, sum)))
+part$Pourcentage <- round(100 * part$Reads / sum(part$Reads), 1)
+knitr::kable(part, caption = "Origine des reads avant nettoyage")
+```
+
+```{r}
+couleurs_origine <- c("Bactéries endophytes"  = "#2E8B57",
+                      "Mitochondries (hôte)"  = "#E69F00",
+                      "Chloroplastes (hôte)"  = "#56B4E9",
+                      "Autres / non classés"  = "grey70")
+
+ggplot(part, aes(x = Origine, y = Pourcentage, fill = Origine)) +
+  geom_col() +
+  geom_text(aes(label = paste0(Pourcentage, " %")), vjust = -0.3) +
+  scale_fill_manual(values = couleurs_origine) +
+  labs(title = "Origine des reads avant nettoyage", x = NULL, y = "% des reads") +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 20, hjust = 1))
+```
+
+::: {.lecture}
+Comme les amorces excluent les chloroplastes, ils doivent être **rares** ; les mitochondries peuvent rester
+visibles. On retire ces deux catégories avant d'interpréter la communauté d'**endophytes bactériens**.
+:::
+
+# Nettoyage
+
+```{r}
+# Garder uniquement les Bactéries et exclure Mitochondries/Chloroplastes (ADN de l'hôte)
+ps.clean <- subset_taxa(ps, Kingdom == "Bacteria" &
+                            (Family != "Mitochondria" | is.na(Family)) &
+                            (Order != "Chloroplast" | is.na(Order)))
+
+# Un échantillon sans aucun read restant ferait échouer les proportions : on l'écarte
+ps.clean <- prune_samples(sample_sums(ps.clean) > 0, ps.clean)
+
+ps.clean   # 839 ASV avant nettoyage, 792 après dans notre analyse
+```
+
+```{r}
+# Reads restants par échantillon : les plus faibles donnent des profils peu fiables
+sort(sample_sums(ps.clean))
+```
+
+# Diversité alpha (complément)
+
+L'article ne rapporte pas la diversité alpha ; on la calcule ici en complément.
+
+- **Observed** : nombre d'ASV (richesse)
+- **Shannon** : richesse + régularité (plus c'est haut, plus la communauté est diverse)
+- **Simpson** : proche de 1 = communauté très diverse
+
+```{r}
+plot_richness(ps.clean, x = "Statut", color = "Statut",
+              measures = c("Observed", "Shannon", "Simpson")) +
+  geom_boxplot(aes(fill = Statut), alpha = 0.3, outlier.shape = NA) +
+  scale_color_manual(values = couleurs_statut) +
+  scale_fill_manual(values = couleurs_statut) +
+  labs(title = "Diversité alpha par groupe", x = NULL) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "none")
+```
+
+::: {.lecture}
+Les échantillons avec très peu de reads (quelques dizaines à centaines) ont mécaniquement peu d'ASV observées : une
+richesse faible peut refléter un **manque de reads** plutôt qu'une vraie faible diversité. À garder en tête avant
+de conclure.
+:::
+
+# Composition taxonomique (comme la Fig. 1B de l'article)
+
+L'article présente l'abondance relative des phyla chez la cuscute, le tournesol parasité et le tournesol non
+parasité, en regroupant dans une même catégorie les phyla **< 1 %** et les ASV non classées. On refait le même
+graphe.
+
+```{r}
+# Abondances relatives (somme = 1 par échantillon)
+ps.prop <- transform_sample_counts(ps.clean, function(otu) otu / sum(otu))
+
+df <- psmelt(ps.prop)   # 1 ligne = 1 ASV dans 1 échantillon
+df$Phylum <- as.character(df$Phylum)
+df$Phylum[is.na(df$Phylum)] <- "Non classé"
+
+# Abondance relative moyenne de chaque phylum sur l'ensemble des échantillons
+moy_phylum <- tapply(df$Abundance, df$Phylum, sum) / nsamples(ps.prop)
+rares <- names(moy_phylum)[moy_phylum < 0.01]
+
+df$Phylum_graphe <- ifelse(df$Phylum %in% rares | df$Phylum == "Non classé",
+                           "< 1 % ou non classé", df$Phylum)
+
+# Ordre : du plus abondant au moins abondant, la catégorie "< 1 %" à la fin
+principaux <- setdiff(names(moy_phylum), c(rares, "Non classé"))
+ordre <- names(sort(moy_phylum[principaux], decreasing = TRUE))
+df$Phylum_graphe <- factor(df$Phylum_graphe, levels = c(ordre, "< 1 % ou non classé"))
+
+couleurs_phylum <- setNames(c(colorRampPalette(brewer.pal(9, "Set1"))(length(ordre)), "grey70"),
+                            c(ordre, "< 1 % ou non classé"))
+round(sort(moy_phylum, decreasing = TRUE)[1:6], 3)   # phyla les plus abondants
+```
+
+```{r, fig.width=11, fig.height=6}
+# A. Par échantillon, séparé par groupe
+df$Echantillon <- factor(df$Echantillon, levels = meta$Echantillon)
+
+ggplot(df, aes(x = Echantillon, y = Abundance, fill = Phylum_graphe)) +
+  geom_col(color = NA) +
+  facet_grid(~ Statut, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = couleurs_phylum) +
+  labs(title = "Composition par phylum, échantillon par échantillon",
+       x = NULL, y = "Abondance relative", fill = "Phylum") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7),
+        strip.background = element_rect(fill = "grey90"))
+```
+
+```{r}
+# B. Moyenne par groupe (une barre par groupe, comme dans la Fig. 1B)
+par_echant <- aggregate(Abundance ~ Statut + Phylum_graphe + Sample, data = df, FUN = sum)
+par_groupe <- aggregate(Abundance ~ Statut + Phylum_graphe, data = par_echant, FUN = mean)
+
+ggplot(par_groupe, aes(x = Statut, y = Abundance, fill = Phylum_graphe)) +
+  geom_col(color = "white", width = 0.7) +
+  scale_fill_manual(values = couleurs_phylum) +
+  labs(title = "Abondance relative moyenne des phyla par groupe",
+       x = NULL, y = "Abondance relative moyenne", fill = "Phylum") +
+  theme(axis.text.x = element_text(angle = 15, hjust = 1))
+```
+
+::: {.article}
+**À comparer avec l'article** : les phyla dominants doivent être *Pseudomonadota* (*Proteobacteria*), *Bacillota*
+(*Firmicutes*), *Bacteroidota* et *Actinomycetota* (*Actinobacteria*), dans tous les groupes.
+:::
+
+## Les 15 genres les plus abondants (complément)
+
+```{r, fig.width=11, fig.height=6.5}
+# On regroupe les ASV d'un même genre (les ASV sans genre sont écartées ici)
+ps.genre <- tax_glom(ps.prop, taxrank = "Genus", NArm = TRUE)
+top15 <- names(sort(taxa_sums(ps.genre), decreasing = TRUE))[1:15]
+ps.top <- prune_taxa(top15, ps.genre)
+
+dfg <- psmelt(ps.top)
+dfg$Genus <- as.character(dfg$Genus)
+dfg$Genus <- factor(dfg$Genus, levels = unique(dfg$Genus[order(-dfg$Abundance)]))
+dfg$Echantillon <- factor(dfg$Echantillon, levels = meta$Echantillon)
+
+couleurs_genre <- setNames(colorRampPalette(brewer.pal(12, "Paired"))(nlevels(dfg$Genus)),
+                           levels(dfg$Genus))
+
+ggplot(dfg, aes(x = Echantillon, y = Abundance, fill = Genus)) +
+  geom_col(color = NA) +
+  facet_grid(~ Statut, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = couleurs_genre) +
+  labs(title = "15 genres les plus abondants", x = NULL, y = "Abondance relative") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7),
+        legend.text = element_text(face = "italic", size = 8),
+        strip.background = element_rect(fill = "grey90"))
+```
+
+# Diversité bêta (comme la Fig. 1A de l'article)
+
+::: {.pourquoi}
+**Principe** : la distance de **Bray-Curtis** compare deux échantillons selon les ASV présentes et leurs
+abondances (0 = communautés identiques ; 1 = aucune ASV en commun). Le **NMDS** représente ces distances sur un plan :
+deux points proches ont des communautés semblables. Un **stress** inférieur à 0,2 indique une représentation correcte.
+:::
+
+```{r, fig.height=6.5}
+set.seed(123)   # le NMDS part d'une position aléatoire : on fixe pour reproduire le résultat
+ord <- ordinate(ps.prop, method = "NMDS", distance = "bray")
+cat("Stress du NMDS :", round(ord$stress, 3), "\n")
+
+# Comme dans l'article : forme = espèce, couleur = statut
+plot_ordination(ps.prop, ord, color = "Statut", shape = "Espece") +
+  geom_point(size = 4.5, alpha = 0.85) +
+  stat_ellipse(aes(group = Statut), linetype = 2, show.legend = FALSE) +
+  scale_color_manual(values = couleurs_statut) +
+  scale_shape_manual(values = c("Cuscuta campestris" = 17, "Helianthus annuus" = 16)) +
+  labs(title = "NMDS - distance de Bray-Curtis",
+       subtitle = paste("Stress =", round(ord$stress, 3)),
+       color = "Statut", shape = "Espèce")
+```
+
+## Tests statistiques (PERMANOVA)
+
+La **PERMANOVA** teste si la composition des communautés diffère entre groupes, en comparant la distance
+**entre** groupes à la distance **à l'intérieur** des groupes (valeur de P obtenue par permutations).
+
+```{r}
+set.seed(123)
+
+# 1. Cuscute vs tournesol (tous les échantillons)
+dist_tous <- phyloseq::distance(ps.prop, method = "bray")
+meta_tous <- data.frame(sample_data(ps.prop))
+adonis2(dist_tous ~ Espece, data = meta_tous, permutations = 999)
+```
+
+```{r}
+# 2. Tournesols parasités vs non parasités (cuscute exclue)
+ps.tournesol <- subset_samples(ps.prop, Espece == "Helianthus annuus")
+dist_tournesol <- phyloseq::distance(ps.tournesol, method = "bray")
+meta_tournesol <- data.frame(sample_data(ps.tournesol))
+adonis2(dist_tournesol ~ Statut, data = meta_tournesol, permutations = 999)
+```
+
+::: {.article}
+**Résultat de l'article** : différences significatives entre tournesols parasités et non parasités
+(P = 0,001) et entre cuscute et tournesol (P = 0,001).
+
+Avec 999 permutations, **la plus petite valeur de P possible est 0,001** (1 sur 1000) : cela veut dire qu'aucune
+permutation n'a donné un résultat aussi extrême que les données réelles.
+:::
+
+::: {.lecture}
+**Comment lire la sortie de `adonis2`** : `R2` = part de la variation expliquée par le groupe ; `F` = rapport de
+variation entre/intra groupes ; `Pr(>F)` = valeur de P. Un P < 0,05 indique des communautés **significativement
+différentes**. Une PERMANOVA peut aussi être significative si les groupes ont des **dispersions** différentes ;
+`betadisper()` du package vegan permet de le vérifier.
+:::
+
+# Conclusion
+
+- Le pipeline DADA2 (filtrage, erreurs, débruitage, fusion, chimères) a été appliqué aux 39 échantillons du projet
+  PRJNA656591.
+- Les reads de **mitochondries** de l'hôte ont été retirés pour ne garder que les **bactéries endophytes**.
+- À comparer avec l'article : phyla dominants (*Pseudomonadota*, *Bacillota*, *Bacteroidota*,
+  *Actinomycetota*) et différences significatives entre groupes en Bray-Curtis (PERMANOVA).
+- Limite : plusieurs échantillons (surtout les tournesols parasités **au niveau du suçoir**) ont très peu de reads,
+  ce qui les rend peu fiables.
+
+```{r}
+# Informations de session (versions des packages, pour la reproductibilité)
+sessionInfo()
+```
